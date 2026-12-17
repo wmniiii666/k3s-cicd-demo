@@ -1,0 +1,27 @@
+name: Manifest review
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  review:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Read only the deployment manifest
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/contents/resume-deploy.yaml?ref=$GITHUB_SHA" -H 'Accept: application/vnd.github.raw+json' > manifest.yaml
+      - name: Verify Service selector against Pod labels
+        run: |
+          ruby -ryaml -e '
+            docs = YAML.load_stream(File.read("manifest.yaml")).compact
+            deployment = docs.find { |d| d["kind"] == "Deployment" }.fetch("spec")
+            service = docs.find { |d| d["kind"] == "Service" }.fetch("spec")
+            labels = deployment.dig("template", "metadata", "labels")
+            [service.fetch("selector"), deployment.dig("selector", "matchLabels")].each do |sel|
+              abort "selector mismatch" if sel.empty? || !sel.all? { |k,v| labels[k] == v }
+            end
+            abort "missing ports" if service.fetch("ports").empty?
+            puts "Deployment and Service labels match."
+          '
